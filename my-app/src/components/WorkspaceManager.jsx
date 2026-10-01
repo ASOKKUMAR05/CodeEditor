@@ -4,7 +4,7 @@ import { useAuth } from "../context/AuthContext";
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || "http://localhost:5000";
 
 export default function WorkspaceManager({
-  workspaces,
+  workspaces = [],
   active,
   onSelect,
   onCreate,
@@ -14,6 +14,7 @@ export default function WorkspaceManager({
 }) {
   const [newWorkspace, setNewWorkspace] = useState("");
   const [joinRoomId, setJoinRoomId] = useState("");
+  const [activeTab, setActiveTab] = useState("create"); // 'create' | 'join'
   const [editingId, setEditingId] = useState(null);
   const [renameValue, setRenameValue] = useState("");
   const [loading, setLoading] = useState(false);
@@ -25,13 +26,14 @@ export default function WorkspaceManager({
 
   const { user, getAuthHeaders } = useAuth();
 
-  const handleCreate = async () => {
+  const handleCreate = async (e) => {
+    e?.preventDefault();
     if (!newWorkspace.trim()) return;
     setLoading(true);
     setError("");
 
     try {
-      await onCreate(newWorkspace);
+      await onCreate(newWorkspace.trim());
       setNewWorkspace("");
     } catch (err) {
       console.error("Error creating workspace:", err);
@@ -42,25 +44,28 @@ export default function WorkspaceManager({
   };
 
   const handleRename = async (ws) => {
-    if (!renameValue.trim()) return alert("Name cannot be empty");
+    if (!renameValue.trim()) {
+      alert("Workspace name cannot be empty");
+      return;
+    }
 
     try {
-      await onRename(ws._id, renameValue);
+      await onRename(ws._id, renameValue.trim());
       setEditingId(null);
       setRenameValue("");
     } catch (err) {
       console.error("Rename failed:", err);
-      alert("Rename failed");
+      alert("Failed to rename workspace");
     }
   };
 
-  const handleDelete = async (ws) => {
-    // Check if user is the owner
+  const handleDelete = async (ws, e) => {
+    e?.stopPropagation();
     const isOwner = ws.ownerId === user?.id;
 
     const confirmMessage = isOwner
-      ? `Delete workspace "${ws.name}"? This will remove it for all members.`
-      : `Leave workspace "${ws.name}"? You can rejoin later with the room ID.`;
+      ? `Delete workspace "${ws.name}"? This will permanently remove it for all collaborators.`
+      : `Leave workspace "${ws.name}"? You can rejoin anytime using the room ID.`;
 
     if (!window.confirm(confirmMessage)) return;
 
@@ -72,7 +77,8 @@ export default function WorkspaceManager({
     }
   };
 
-  const handleJoinRoom = async () => {
+  const handleJoinRoom = async (e) => {
+    e?.preventDefault();
     if (!joinRoomId.trim()) return;
     setJoinLoading(true);
     setJoinError("");
@@ -82,7 +88,7 @@ export default function WorkspaceManager({
       const res = await fetch(`${BACKEND_URL}/api/workspaces/join`, {
         method: "POST",
         headers: getAuthHeaders(),
-        body: JSON.stringify({ roomId: joinRoomId }),
+        body: JSON.stringify({ roomId: joinRoomId.trim() }),
       });
 
       const data = await res.json();
@@ -91,16 +97,15 @@ export default function WorkspaceManager({
         throw new Error(data.error || "Failed to join room");
       }
 
-      setJoinSuccess(data.message);
+      setJoinSuccess(data.message || "Joined successfully!");
       setJoinRoomId("");
 
-      // Refresh workspaces
-      if (onJoinRoom) {
+      if (onJoinRoom && data.workspace) {
         onJoinRoom(data.workspace);
       }
     } catch (err) {
       console.error("Error joining room:", err);
-      setJoinError(err.message);
+      setJoinError(err.message || "Failed to join room");
     } finally {
       setJoinLoading(false);
     }
@@ -113,306 +118,434 @@ export default function WorkspaceManager({
   };
 
   return (
-    <div style={{ padding: "var(--spacing-lg)", height: "100%" }}>
-      {/* Header */}
-      <div style={{ marginBottom: "var(--spacing-lg)" }}>
-        <h2
-          className="gradient-text"
-          style={{
-            fontSize: "1.25rem",
-            fontWeight: 700,
-            marginBottom: "var(--spacing-xs)",
-          }}
-        >
-          Workspaces
-        </h2>
-        <p style={{ fontSize: "0.875rem", color: "var(--text-muted)" }}>
-          Manage your coding spaces
-        </p>
-      </div>
-
-      {/* Create Workspace */}
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        overflow: "hidden",
+        background: "var(--bg-primary)",
+      }}
+    >
+      {/* Top Header & Mode Tabs */}
       <div
         style={{
+          padding: "1.25rem 1.25rem 1rem",
+          borderBottom: "1px solid var(--border-subtle)",
+          background: "var(--bg-secondary)",
+          flexShrink: 0,
           display: "flex",
-          alignItems: "center",
-          gap: "var(--spacing-sm)",
-          marginBottom: "var(--spacing-lg)",
+          flexDirection: "column",
+          gap: "1rem",
         }}
       >
-        <input
-          type="text"
-          placeholder="New workspace..."
-          value={newWorkspace}
-          onChange={(e) => setNewWorkspace(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && handleCreate()}
+        {/* Header Title */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <span style={{ fontSize: "1.2rem" }}>📁</span>
+            <h2 style={{ fontSize: "1.1rem", fontWeight: 700, letterSpacing: "-0.01em" }}>
+              Workspaces
+            </h2>
+            <span className="badge badge-primary" style={{ fontSize: "0.725rem", padding: "0.15rem 0.5rem" }}>
+              {workspaces.length}
+            </span>
+          </div>
+        </div>
+
+        {/* Tab Switcher: Create vs Join */}
+        <div
           style={{
-            flex: 1,
-            fontSize: "0.9rem",
-            padding: "var(--spacing-sm) var(--spacing-md)",
-          }}
-        />
-        <button
-          onClick={handleCreate}
-          disabled={loading}
-          style={{
-            background: "var(--gradient-primary)",
-            color: "white",
-            padding: "var(--spacing-sm) var(--spacing-lg)",
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: "0.35rem",
+            background: "var(--bg-base)",
+            padding: "0.3rem",
             borderRadius: "var(--radius-md)",
-            fontWeight: 600,
-            fontSize: "1.1rem",
-            minWidth: "45px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            boxShadow: "var(--shadow-md)",
-          }}
-          className="hover-lift"
-        >
-          {loading ? <div className="spinner"></div> : "Create"}
-        </button>
-      </div>
-
-      {error && (
-        <div
-          style={{
-            background: "rgba(239, 68, 68, 0.1)",
-            color: "#ef4444",
-            padding: "var(--spacing-sm)",
-            borderRadius: "var(--radius-sm)",
-            fontSize: "0.85rem",
-            marginBottom: "var(--spacing-md)",
-            border: "1px solid rgba(239, 68, 68, 0.2)",
+            border: "1px solid var(--border-subtle)",
           }}
         >
-          {error}
-        </div>
-      )}
-
-      {/* Join Room Section */}
-      <div
-        style={{
-          marginBottom: "var(--spacing-lg)",
-          padding: "var(--spacing-md)",
-          background: "var(--bg-elevated)",
-          borderRadius: "var(--radius-md)",
-          border: "1px solid var(--border-primary)",
-        }}
-      >
-        <div style={{ marginBottom: "var(--spacing-sm)" }}>
-          <span style={{ fontSize: "0.9rem", fontWeight: 600, color: "var(--text-primary)" }}>
-            Join a Room
-          </span>
-        </div>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "var(--spacing-sm)",
-          }}
-        >
-          <input
-            type="text"
-            placeholder="Enter room ID..."
-            value={joinRoomId}
-            onChange={(e) => setJoinRoomId(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleJoinRoom()}
-            style={{
-              flex: 1,
-              fontSize: "0.85rem",
-              padding: "var(--spacing-sm) var(--spacing-md)",
-            }}
-          />
           <button
-            onClick={handleJoinRoom}
-            disabled={joinLoading}
-            style={{
-              background: "var(--gradient-accent)",
-              color: "white",
-              padding: "var(--spacing-sm) var(--spacing-md)",
-              borderRadius: "var(--radius-md)",
-              fontWeight: 600,
-              fontSize: "0.85rem",
-              minWidth: "70px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
+            type="button"
+            onClick={() => {
+              setActiveTab("create");
+              setError("");
             }}
-            className="hover-lift"
+            style={{
+              padding: "0.45rem 0.5rem",
+              background: activeTab === "create" ? "var(--bg-elevated)" : "transparent",
+              color: activeTab === "create" ? "var(--text-primary)" : "var(--text-dim)",
+              border: activeTab === "create" ? "1px solid var(--border-accent)" : "1px solid transparent",
+              borderRadius: "var(--radius-sm)",
+              fontSize: "0.8rem",
+              fontWeight: 600,
+              boxShadow: activeTab === "create" ? "var(--shadow-sm)" : "none",
+            }}
           >
-            {joinLoading ? <div className="spinner"></div> : "Join"}
+            <span>➕ Create New</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("join");
+              setJoinError("");
+              setJoinSuccess("");
+            }}
+            style={{
+              padding: "0.45rem 0.5rem",
+              background: activeTab === "join" ? "var(--bg-elevated)" : "transparent",
+              color: activeTab === "join" ? "var(--accent-cyan)" : "var(--text-dim)",
+              border: activeTab === "join" ? "1px solid var(--border-accent)" : "1px solid transparent",
+              borderRadius: "var(--radius-sm)",
+              fontSize: "0.8rem",
+              fontWeight: 600,
+              boxShadow: activeTab === "join" ? "var(--shadow-sm)" : "none",
+            }}
+          >
+            <span>🔗 Join by ID</span>
           </button>
         </div>
-        {joinError && (
-          <div
+
+        {/* Tab 1: Create Workspace Card */}
+        {activeTab === "create" && (
+          <form
+            onSubmit={handleCreate}
+            className="animate-fadeIn"
             style={{
-              background: "rgba(239, 68, 68, 0.1)",
-              color: "#ef4444",
-              padding: "var(--spacing-xs) var(--spacing-sm)",
-              borderRadius: "var(--radius-sm)",
-              fontSize: "0.8rem",
-              marginTop: "var(--spacing-sm)",
-              border: "1px solid rgba(239, 68, 68, 0.2)",
+              display: "flex",
+              flexDirection: "column",
+              gap: "0.6rem",
+              background: "var(--bg-elevated)",
+              padding: "0.85rem",
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border-subtle)",
             }}
           >
-            {joinError}
-          </div>
+            <label
+              style={{
+                fontSize: "0.8rem",
+                fontWeight: 600,
+                color: "var(--text-secondary)",
+              }}
+            >
+              Workspace Name
+            </label>
+            <input
+              type="text"
+              placeholder="e.g. Web App Project..."
+              value={newWorkspace}
+              onChange={(e) => setNewWorkspace(e.target.value)}
+              style={{
+                width: "100%",
+                padding: "0.55rem 0.85rem",
+                fontSize: "0.875rem",
+                borderRadius: "var(--radius-md)",
+              }}
+            />
+            <button
+              type="submit"
+              disabled={loading || !newWorkspace.trim()}
+              style={{
+                width: "100%",
+                background: "var(--gradient-primary)",
+                color: "#ffffff",
+                padding: "0.6rem 1rem",
+                borderRadius: "var(--radius-md)",
+                fontSize: "0.85rem",
+                fontWeight: 700,
+                boxShadow: "0 3px 10px rgba(99, 102, 241, 0.3)",
+                marginTop: "0.2rem",
+              }}
+              className="hover-lift"
+            >
+              {loading ? (
+                <>
+                  <div className="spinner" />
+                  <span>Creating Workspace...</span>
+                </>
+              ) : (
+                "+ Create Workspace"
+              )}
+            </button>
+
+            {error && (
+              <div
+                style={{
+                  background: "rgba(244, 63, 94, 0.1)",
+                  color: "#fb7185",
+                  padding: "0.45rem 0.65rem",
+                  borderRadius: "var(--radius-sm)",
+                  fontSize: "0.775rem",
+                  marginTop: "0.25rem",
+                  border: "1px solid rgba(244, 63, 94, 0.25)",
+                }}
+              >
+                ⚠️ {error}
+              </div>
+            )}
+          </form>
         )}
-        {joinSuccess && (
-          <div
+
+        {/* Tab 2: Join Room Card */}
+        {activeTab === "join" && (
+          <form
+            onSubmit={handleJoinRoom}
+            className="animate-fadeIn"
             style={{
-              background: "rgba(34, 197, 94, 0.1)",
-              color: "#22c55e",
-              padding: "var(--spacing-xs) var(--spacing-sm)",
-              borderRadius: "var(--radius-sm)",
-              fontSize: "0.8rem",
-              marginTop: "var(--spacing-sm)",
-              border: "1px solid rgba(34, 197, 94, 0.2)",
+              display: "flex",
+              flexDirection: "column",
+              gap: "0.6rem",
+              background: "var(--bg-elevated)",
+              padding: "0.85rem",
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border-subtle)",
             }}
           >
-            {joinSuccess}
-          </div>
+            <label
+              style={{
+                fontSize: "0.8rem",
+                fontWeight: 600,
+                color: "var(--text-secondary)",
+              }}
+            >
+              Enter Room ID
+            </label>
+            <input
+              type="text"
+              placeholder="Paste shared Room ID..."
+              value={joinRoomId}
+              onChange={(e) => setJoinRoomId(e.target.value)}
+              style={{
+                width: "100%",
+                padding: "0.55rem 0.85rem",
+                fontSize: "0.875rem",
+                borderRadius: "var(--radius-md)",
+              }}
+            />
+            <button
+              type="submit"
+              disabled={joinLoading || !joinRoomId.trim()}
+              style={{
+                width: "100%",
+                background: "var(--gradient-emerald)",
+                color: "#ffffff",
+                padding: "0.6rem 1rem",
+                borderRadius: "var(--radius-md)",
+                fontSize: "0.85rem",
+                fontWeight: 700,
+                boxShadow: "0 3px 10px rgba(16, 185, 129, 0.25)",
+                marginTop: "0.2rem",
+              }}
+              className="hover-lift"
+            >
+              {joinLoading ? (
+                <>
+                  <div className="spinner" />
+                  <span>Joining Room...</span>
+                </>
+              ) : (
+                "Join Workspace"
+              )}
+            </button>
+
+            {joinError && (
+              <div
+                style={{
+                  background: "rgba(244, 63, 94, 0.1)",
+                  color: "#fb7185",
+                  padding: "0.45rem 0.65rem",
+                  borderRadius: "var(--radius-sm)",
+                  fontSize: "0.775rem",
+                  marginTop: "0.25rem",
+                  border: "1px solid rgba(244, 63, 94, 0.25)",
+                }}
+              >
+                ⚠️ {joinError}
+              </div>
+            )}
+            {joinSuccess && (
+              <div
+                style={{
+                  background: "rgba(16, 185, 129, 0.12)",
+                  color: "#34d399",
+                  padding: "0.45rem 0.65rem",
+                  borderRadius: "var(--radius-sm)",
+                  fontSize: "0.775rem",
+                  marginTop: "0.25rem",
+                  border: "1px solid rgba(16, 185, 129, 0.25)",
+                }}
+              >
+                ✅ {joinSuccess}
+              </div>
+            )}
+          </form>
         )}
       </div>
 
-      {/* Workspace List */}
-      {workspaces.length === 0 ? (
-        <div
-          style={{
-            textAlign: "center",
-            padding: "var(--spacing-xl)",
-            color: "var(--text-muted)",
-            fontSize: "0.9rem",
-          }}
-        >
-          <p style={{ fontWeight: 600 }}>No workspaces yet</p>
-          <p style={{ fontSize: "0.8rem", marginTop: "4px" }}>Create one to get started!</p>
-        </div>
-      ) : (
-        <>
-          {/* Active Workspace Room ID - Prominent Display */}
-          {active && (
+      {/* Workspaces Scrollable List */}
+      <div
+        style={{
+          flex: 1,
+          overflowY: "auto",
+          padding: "1.25rem",
+          display: "flex",
+          flexDirection: "column",
+          gap: "0.85rem",
+        }}
+      >
+        {/* Active Workspace Share Box */}
+        {active && (
+          <div
+            className="animate-fadeIn"
+            style={{
+              padding: "1rem",
+              background: "linear-gradient(135deg, rgba(99, 102, 241, 0.2) 0%, rgba(6, 182, 212, 0.14) 100%)",
+              border: "1px solid rgba(99, 102, 241, 0.4)",
+              borderRadius: "var(--radius-lg)",
+              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.25)",
+              display: "flex",
+              flexDirection: "column",
+              gap: "0.6rem",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: "0.75rem", fontWeight: 800, color: "var(--accent-cyan)", letterSpacing: "0.06em" }}>
+                ⚡ ACTIVE WORKSPACE
+              </span>
+              <span className="badge badge-emerald" style={{ fontSize: "0.675rem", padding: "0.1rem 0.4rem" }}>
+                ● Online
+              </span>
+            </div>
+
+            <div style={{ fontSize: "1rem", fontWeight: 700, color: "#ffffff" }}>
+              {active.name}
+            </div>
+
             <div
               style={{
-                marginBottom: "var(--spacing-lg)",
-                padding: "var(--spacing-md)",
-                background: "var(--gradient-primary)",
-                borderRadius: "var(--radius-lg)",
-                boxShadow: "var(--shadow-glow)",
+                display: "flex",
+                alignItems: "center",
+                gap: "0.5rem",
+                background: "rgba(0, 0, 0, 0.4)",
+                padding: "0.4rem 0.6rem",
+                borderRadius: "var(--radius-md)",
+                border: "1px solid rgba(255, 255, 255, 0.1)",
               }}
             >
-              <div style={{ marginBottom: "var(--spacing-sm)" }}>
-                <div style={{ fontSize: "0.75rem", color: "rgba(255, 255, 255, 0.8)", marginBottom: "4px" }}>
-                  Share Room ID
-                </div>
-                <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "white", marginBottom: "var(--spacing-xs)" }}>
-                  {active.name}
-                </div>
-              </div>
-              <div
+              <code
                 style={{
-                  display: "flex",
-                  gap: "var(--spacing-sm)",
-                  alignItems: "stretch",
+                  flex: 1,
+                  fontSize: "0.775rem",
+                  color: "var(--text-secondary)",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
                 }}
+                title={active.roomId}
               >
-                <code
-                  style={{
-                    flex: 1,
-                    background: "rgba(0, 0, 0, 0.3)",
-                    padding: "var(--spacing-sm)",
-                    borderRadius: "var(--radius-md)",
-                    color: "white",
-                    fontSize: "0.8rem",
-                    wordBreak: "break-all",
-                    fontFamily: "'Fira Code', monospace",
-                    display: "flex",
-                    alignItems: "center",
-                  }}
-                >
-                  {active.roomId}
-                </code>
-                <button
-                  onClick={() => copyRoomId(active.roomId)}
-                  style={{
-                    background: copiedRoomId === active.roomId
-                      ? "rgba(34, 197, 94, 0.4)"
-                      : "rgba(255, 255, 255, 0.25)",
-                    color: "white",
-                    padding: "var(--spacing-sm) var(--spacing-md)",
-                    borderRadius: "var(--radius-md)",
-                    fontSize: "0.75rem",
-                    fontWeight: 700,
-                    minWidth: "65px",
-                    border: "1px solid rgba(255, 255, 255, 0.3)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "4px",
-                  }}
-                  className="hover-lift"
-                  title="Copy Room ID"
-                >
-                  {copiedRoomId === active.roomId ? (
-                    <span>Copied</span>
-                  ) : (
-                    <span>Copy</span>
-                  )}
-                </button>
-              </div>
-              <div style={{ fontSize: "0.7rem", color: "rgba(255, 255, 255, 0.7)", marginTop: "var(--spacing-xs)" }}>
-                {active.members?.length || 0} member{active.members?.length !== 1 ? 's' : ''} in this room
-              </div>
+                {active.roomId}
+              </code>
+              <button
+                onClick={() => copyRoomId(active.roomId)}
+                style={{
+                  padding: "0.35rem 0.75rem",
+                  background: copiedRoomId === active.roomId ? "rgba(16, 185, 129, 0.3)" : "rgba(255, 255, 255, 0.12)",
+                  color: copiedRoomId === active.roomId ? "#34d399" : "#ffffff",
+                  border: `1px solid ${copiedRoomId === active.roomId ? "rgba(16, 185, 129, 0.5)" : "rgba(255, 255, 255, 0.2)"}`,
+                  borderRadius: "var(--radius-sm)",
+                  fontSize: "0.75rem",
+                  fontWeight: 700,
+                  whiteSpace: "nowrap",
+                }}
+                title="Copy Room ID to invite others"
+              >
+                {copiedRoomId === active.roomId ? "✓ Copied" : "Copy ID"}
+              </button>
             </div>
-          )}
+          </div>
+        )}
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "var(--spacing-sm)" }}>
-            {workspaces.map((ws, index) => (
+        {/* Section Heading */}
+        <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--text-dim)", textTransform: "uppercase", letterSpacing: "0.06em", marginTop: "0.25rem" }}>
+          Your Workspaces ({workspaces.length})
+        </div>
+
+        {/* Workspace Cards */}
+        {workspaces.length === 0 ? (
+          <div
+            style={{
+              textAlign: "center",
+              padding: "2.5rem 1.25rem",
+              color: "var(--text-muted)",
+              background: "var(--bg-secondary)",
+              borderRadius: "var(--radius-lg)",
+              border: "1px dashed var(--border-primary)",
+            }}
+          >
+            <div style={{ fontSize: "2rem", marginBottom: "0.5rem" }}>✨</div>
+            <div style={{ fontSize: "0.95rem", fontWeight: 600, color: "var(--text-primary)" }}>
+              No workspaces yet
+            </div>
+            <div style={{ fontSize: "0.825rem", color: "var(--text-muted)", marginTop: "0.35rem" }}>
+              Use the form above to create or join a space
+            </div>
+          </div>
+        ) : (
+          workspaces.map((ws) => {
+            const isActive = active?._id === ws._id;
+            const isOwner = ws.ownerId === user?.id;
+            const isEditing = editingId === ws._id;
+
+            return (
               <div
                 key={ws._id}
-                className="hover-scale animate-slideIn"
+                onClick={() => !isEditing && onSelect(ws)}
+                className="hover-lift animate-slideIn"
                 style={{
-                  background:
-                    active?._id === ws._id
-                      ? "var(--gradient-primary)"
-                      : "var(--bg-elevated)",
+                  padding: "0.85rem 1rem",
+                  background: isActive
+                    ? "var(--bg-elevated)"
+                    : "var(--bg-secondary)",
                   borderRadius: "var(--radius-md)",
-                  padding: "var(--spacing-md)",
-                  cursor: "pointer",
-                  border: `1px solid ${active?._id === ws._id
-                    ? "transparent"
-                    : "var(--border-primary)"
-                    }`,
-                  boxShadow:
-                    active?._id === ws._id
-                      ? "var(--shadow-glow)"
-                      : "var(--shadow-sm)",
-                  transition: "all var(--transition-base)",
-                  animationDelay: `${index * 50}ms`,
+                  border: `1px solid ${
+                    isActive ? "var(--border-accent)" : "var(--border-subtle)"
+                  }`,
+                  boxShadow: isActive ? "var(--shadow-glow)" : "var(--shadow-sm)",
+                  cursor: isEditing ? "default" : "pointer",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.5rem",
+                  position: "relative",
                 }}
               >
-                {editingId === ws._id ? (
-                  <div style={{ display: "flex", gap: "var(--spacing-sm)" }}>
+                {isEditing ? (
+                  <div
+                    style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <input
                       type="text"
                       value={renameValue}
                       onChange={(e) => setRenameValue(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleRename(ws);
+                        if (e.key === "Escape") setEditingId(null);
+                      }}
                       autoFocus
                       style={{
                         flex: 1,
-                        padding: "var(--spacing-xs) var(--spacing-sm)",
-                        fontSize: "0.9rem",
+                        padding: "0.4rem 0.6rem",
+                        fontSize: "0.85rem",
                       }}
                     />
                     <button
                       onClick={() => handleRename(ws)}
                       style={{
-                        background: "var(--accent-cyan)",
-                        color: "white",
-                        padding: "var(--spacing-xs) var(--spacing-sm)",
+                        padding: "0.4rem 0.65rem",
+                        background: "var(--accent-emerald)",
+                        color: "#ffffff",
                         borderRadius: "var(--radius-sm)",
-                        fontSize: "0.85rem",
+                        fontSize: "0.825rem",
                       }}
                     >
                       ✓
@@ -420,11 +553,11 @@ export default function WorkspaceManager({
                     <button
                       onClick={() => setEditingId(null)}
                       style={{
-                        background: "var(--bg-secondary)",
-                        color: "var(--text-secondary)",
-                        padding: "var(--spacing-xs) var(--spacing-sm)",
+                        padding: "0.4rem 0.65rem",
+                        background: "var(--bg-tertiary)",
+                        color: "var(--text-muted)",
                         borderRadius: "var(--radius-sm)",
-                        fontSize: "0.85rem",
+                        fontSize: "0.825rem",
                       }}
                     >
                       ✕
@@ -434,161 +567,95 @@ export default function WorkspaceManager({
                   <div
                     style={{
                       display: "flex",
-                      justifyContent: "space-between",
                       alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "0.6rem",
                     }}
                   >
-                    <div
-                      onClick={() => onSelect(ws)}
-                      style={{ flex: 1, display: "flex", alignItems: "center", gap: "var(--spacing-sm)" }}
-                    >
-                      <div>
+                    {/* Left: Active Indicator + Name + Info */}
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flex: 1, minWidth: 0 }}>
+                      <div
+                        style={{
+                          width: "8px",
+                          height: "8px",
+                          borderRadius: "50%",
+                          background: isActive ? "var(--accent-cyan)" : "rgba(255, 255, 255, 0.2)",
+                          boxShadow: isActive ? "0 0 8px var(--accent-cyan)" : "none",
+                          flexShrink: 0,
+                        }}
+                      />
+                      <div style={{ minWidth: 0, flex: 1 }}>
                         <div
                           style={{
-                            fontWeight: active?._id === ws._id ? 600 : 500,
-                            fontSize: "0.95rem",
-                            color: active?._id === ws._id ? "white" : "var(--text-primary)",
+                            fontWeight: isActive ? 700 : 600,
+                            fontSize: "0.9rem",
+                            color: isActive ? "#ffffff" : "var(--text-secondary)",
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
                           }}
                         >
                           {ws.name}
                         </div>
                         <div
                           style={{
-                            fontSize: "0.7rem",
-                            color: active?._id === ws._id ? "rgba(255, 255, 255, 0.7)" : "var(--text-muted)",
+                            fontSize: "0.725rem",
+                            color: "var(--text-dim)",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "0.45rem",
                             marginTop: "2px",
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "var(--spacing-xs)",
                           }}
                         >
-                          {active?._id === ws._id && <span>Active • </span>}
-                          <span>{ws.members?.length || 0} member{ws.members?.length !== 1 ? 's' : ''}</span>
+                          <span>{isOwner ? "Owner" : "Collaborator"}</span>
+                          <span>•</span>
+                          <span>{ws.members?.length || 1} member{(ws.members?.length || 1) !== 1 ? "s" : ""}</span>
                         </div>
                       </div>
                     </div>
 
-                    {/* Room ID display for active workspace */}
-                    {active?._id === ws._id && (
-                      <div
-                        style={{
-                          width: "100%",
-                          marginTop: "var(--spacing-sm)",
-                          padding: "var(--spacing-sm)",
-                          background: "rgba(255, 255, 255, 0.1)",
-                          borderRadius: "var(--radius-sm)",
-                          fontSize: "0.75rem",
-                        }}
-                      >
-                        <div style={{ color: "rgba(255, 255, 255, 0.7)", marginBottom: "4px" }}>
-                          Room ID (Share this):
-                        </div>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "var(--spacing-xs)",
-                          }}
-                        >
-                          <code
-                            style={{
-                              flex: 1,
-                              background: "rgba(0, 0, 0, 0.3)",
-                              padding: "4px 8px",
-                              borderRadius: "var(--radius-xs)",
-                              color: "white",
-                              fontSize: "0.7rem",
-                              wordBreak: "break-all",
-                            }}
-                          >
-                            {ws.roomId}
-                          </code>
-                          <button
-                            onClick={() => copyRoomId(ws.roomId)}
-                            style={{
-                              background: copiedRoomId === ws.roomId ? "rgba(34, 197, 94, 0.3)" : "rgba(255, 255, 255, 0.2)",
-                              color: "white",
-                              padding: "4px 8px",
-                              borderRadius: "var(--radius-xs)",
-                              fontSize: "0.7rem",
-                              fontWeight: 600,
-                            }}
-                            className="hover-lift"
-                            title="Copy Room ID"
-                          >
-                            {copiedRoomId === ws.roomId ? "Copied" : "Copy"}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {!editingId && (
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "flex-start",
-                      width: "100%",
-                    }}
-                  >
+                    {/* Right: Actions */}
                     <div
-                      onClick={() => onSelect(ws)}
-                      style={{ flex: 1 }}
+                      style={{ display: "flex", alignItems: "center", gap: "0.3rem", flexShrink: 0 }}
+                      onClick={(e) => e.stopPropagation()}
                     >
-                    </div>
-
-                    <div style={{ display: "flex", gap: "var(--spacing-xs)" }}>
                       <button
                         onClick={() => {
                           setEditingId(ws._id);
                           setRenameValue(ws.name);
                         }}
                         style={{
-                          background: active?._id === ws._id
-                            ? "rgba(255, 255, 255, 0.2)"
-                            : "var(--bg-secondary)",
-                          color: active?._id === ws._id ? "white" : "var(--text-secondary)",
-                          padding: "var(--spacing-xs) var(--spacing-sm)",
+                          padding: "0.3rem 0.5rem",
+                          background: "transparent",
+                          color: "var(--text-dim)",
                           borderRadius: "var(--radius-sm)",
-                          fontSize: "0.85rem",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
+                          fontSize: "0.8rem",
                         }}
-                        className="hover-lift"
-                        title="Rename"
+                        title="Rename workspace"
                       >
-                        Edit
+                        ✏️
                       </button>
                       <button
-                        onClick={() => handleDelete(ws)}
+                        onClick={(e) => handleDelete(ws, e)}
                         style={{
-                          background: active?._id === ws._id
-                            ? "rgba(239, 68, 68, 0.3)"
-                            : "rgba(239, 68, 68, 0.1)",
-                          color: "#ef4444",
-                          padding: "var(--spacing-xs) var(--spacing-sm)",
+                          padding: "0.3rem 0.5rem",
+                          background: "transparent",
+                          color: "#fb7185",
                           borderRadius: "var(--radius-sm)",
-                          fontSize: "0.85rem",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
+                          fontSize: "0.8rem",
                         }}
-                        className="hover-lift"
-                        title={ws.ownerId === user?.id ? "Delete" : "Leave"}
+                        title={isOwner ? "Delete workspace" : "Leave workspace"}
                       >
-                        {ws.ownerId === user?.id ? "Delete" : "Leave"}
+                        {isOwner ? "🗑️" : "🚪"}
                       </button>
                     </div>
                   </div>
                 )}
               </div>
-            ))}
-          </div>
-        </>
-      )}
+            );
+          })
+        )}
+      </div>
     </div>
   );
 }

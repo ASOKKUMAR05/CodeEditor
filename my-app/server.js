@@ -412,7 +412,7 @@ app.post("/api/run", async (req, res) => {
 
 // Root
 app.get("/", (req, res) =>
-  res.send("🚀 Collaborative IDE Server Running")
+  res.send(" Collaborative IDE Server Running")
 );
 
 // Workspaces - Get only user's workspaces
@@ -598,5 +598,5 @@ app.put("/api/workspaces/:id", async (req, res) => {
 const PORT = process.env.PORT || 5000;
 
 server.listen(PORT, () =>
-  console.log(`🔥 Server running at http://localhost:${PORT}`)
+  console.log(` Server running at http://localhost:${PORT}`)
 );

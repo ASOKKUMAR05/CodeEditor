@@ -36,7 +36,6 @@ export default function Layout() {
 
   useEffect(() => {
     fetchWorkspaces();
-    // Run migration for existing workspaces (one-time operation)
     runMigration();
   }, []);
 
@@ -46,9 +45,7 @@ export default function Layout() {
         method: "POST",
         headers: getAuthHeaders(),
       });
-      console.log("✅ Workspace migration completed");
     } catch (err) {
-      console.log("Migration note:", err);
       // Silent fail - migration is best-effort
     }
   };
@@ -63,7 +60,7 @@ export default function Layout() {
     if (!res.ok) throw new Error("Failed to create workspace");
 
     const newWorkspace = await res.json();
-    setWorkspaces((prev) => [...prev, newWorkspace]);
+    setWorkspaces((prev) => [newWorkspace, ...prev]);
     setActiveWorkspace(newWorkspace);
   };
 
@@ -75,19 +72,11 @@ export default function Layout() {
 
     if (!res.ok) throw new Error("Failed to delete workspace");
 
-    const data = await res.json();
-
     setWorkspaces((prev) => prev.filter((ws) => ws._id !== id));
 
     if (activeWorkspace?._id === id) {
-      setActiveWorkspace(workspaces[0] || null);
-    }
-
-    // Show appropriate message based on action
-    if (data.action === "deleted") {
-      console.log("✅ Workspace deleted for all members");
-    } else if (data.action === "left") {
-      console.log("✅ You left the workspace");
+      const remaining = workspaces.filter((ws) => ws._id !== id);
+      setActiveWorkspace(remaining[0] || null);
     }
   };
 
@@ -112,11 +101,10 @@ export default function Layout() {
   };
 
   const handleJoinRoom = (workspace) => {
-    // Add the joined workspace to the list and set it as active
     setWorkspaces((prev) => {
-      const exists = prev.some(ws => ws._id === workspace._id);
-      if (exists) return prev;
-      return [...prev, workspace];
+      const exists = prev.some((ws) => ws._id === workspace._id);
+      if (exists) return prev.map((ws) => (ws._id === workspace._id ? workspace : ws));
+      return [workspace, ...prev];
     });
     setActiveWorkspace(workspace);
   };
@@ -131,14 +119,14 @@ export default function Layout() {
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
-          background: "var(--bg-primary)",
+          background: "var(--bg-base)",
           color: "var(--text-primary)",
-          gap: "1.5rem",
+          gap: "1.25rem",
         }}
       >
-        <div className="spinner-lg"></div>
-        <div style={{ fontSize: "1.1rem", fontWeight: 500 }}>
-          Loading your workspace...
+        <div className="spinner-lg" />
+        <div style={{ fontSize: "1.05rem", fontWeight: 600, color: "var(--text-secondary)" }}>
+          Loading your collaborative workspace...
         </div>
       </div>
     );
@@ -146,83 +134,127 @@ export default function Layout() {
 
   return (
     <div
-      className="animate-fadeIn"
       style={{
         display: "flex",
         flexDirection: "column",
         width: "100vw",
         height: "100vh",
         overflow: "hidden",
-        background: "var(--bg-primary)",
+        background: "var(--bg-base)",
         color: "var(--text-primary)",
       }}
     >
       {/* Top Header Bar */}
-      <div
+      <header
         style={{
-          padding: "var(--spacing-md) var(--spacing-lg)",
-          background: "var(--bg-secondary)",
+          height: "64px",
+          minHeight: "64px",
+          padding: "0 1.25rem",
+          background: "var(--bg-primary)",
           borderBottom: "1px solid var(--border-primary)",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
           boxShadow: "var(--shadow-sm)",
+          zIndex: 30,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--spacing-md)" }}>
+        {/* Brand Logo & Title */}
+        <div style={{ display: "flex", alignItems: "center", gap: "0.875rem" }}>
+          <div
+            style={{
+              width: "36px",
+              height: "36px",
+              borderRadius: "10px",
+              background: "var(--gradient-primary)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "#ffffff",
+              fontSize: "1.1rem",
+              fontWeight: 800,
+              boxShadow: "0 2px 10px rgba(99, 102, 241, 0.35)",
+            }}
+          >
+            &lt;/&gt;
+          </div>
           <div>
-            <h2
-              className="gradient-text"
-              style={{
-                fontSize: "1.25rem",
-                fontWeight: 700,
-                marginBottom: "2px",
-              }}
-            >
-              Code Editor
-            </h2>
-            <p style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
-              Collaborative Workspace
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <h1
+                className="gradient-text"
+                style={{
+                  fontSize: "1.15rem",
+                  fontWeight: 800,
+                  letterSpacing: "-0.01em",
+                }}
+              >
+                Code Editor
+              </h1>
+              <span className="badge badge-primary" style={{ fontSize: "0.65rem", padding: "0.1rem 0.45rem" }}>
+                PRO
+              </span>
+            </div>
+            <p style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "-2px" }}>
+              {activeWorkspace ? `Space: ${activeWorkspace.name}` : "Real-Time Collaborative Studio"}
             </p>
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--spacing-lg)" }}>
-          {/* User Info */}
+        {/* User Info & Actions */}
+        <div style={{ display: "flex", alignItems: "center", gap: "0.875rem" }}>
+          {/* User Profile Pill */}
           <div
             style={{
               display: "flex",
               alignItems: "center",
-              gap: "var(--spacing-sm)",
-              padding: "var(--spacing-sm) var(--spacing-md)",
-              background: "var(--bg-elevated)",
-              borderRadius: "var(--radius-md)",
-              border: "1px solid var(--border-primary)",
+              gap: "0.625rem",
+              padding: "0.35rem 0.75rem",
+              background: "var(--bg-secondary)",
+              borderRadius: "var(--radius-full)",
+              border: "1px solid var(--border-subtle)",
             }}
           >
             <div
               style={{
-                width: "32px",
-                height: "32px",
+                width: "28px",
+                height: "28px",
                 borderRadius: "50%",
                 background: "var(--gradient-accent)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                fontSize: "0.9rem",
+                fontSize: "0.8rem",
                 fontWeight: 700,
                 color: "white",
+                boxShadow: "0 2px 6px rgba(236, 72, 153, 0.3)",
               }}
             >
-              {user?.name?.charAt(0).toUpperCase()}
+              {user?.name?.charAt(0).toUpperCase() || "U"}
             </div>
-            <div>
-              <div style={{ fontSize: "0.9rem", fontWeight: 600, color: "var(--text-primary)" }}>
-                {user?.name}
-              </div>
-              <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                {user?.email}
-              </div>
+            <div style={{ display: "flex", flexDirection: "column", maxWidth: "140px" }}>
+              <span
+                style={{
+                  fontSize: "0.825rem",
+                  fontWeight: 600,
+                  color: "var(--text-primary)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {user?.name || "User"}
+              </span>
+              <span
+                style={{
+                  fontSize: "0.7rem",
+                  color: "var(--text-muted)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {user?.email || ""}
+              </span>
             </div>
           </div>
 
@@ -234,83 +266,88 @@ export default function Layout() {
             }}
             className="hover-lift"
             style={{
-              padding: "var(--spacing-sm) var(--spacing-lg)",
-              background: "rgba(239, 68, 68, 0.1)",
-              color: "#ef4444",
-              border: "1px solid rgba(239, 68, 68, 0.3)",
+              padding: "0.45rem 0.875rem",
+              background: "rgba(244, 63, 94, 0.1)",
+              color: "#fb7185",
+              border: "1px solid rgba(244, 63, 94, 0.25)",
               borderRadius: "var(--radius-md)",
               fontWeight: 600,
-              fontSize: "0.9rem",
+              fontSize: "0.825rem",
               cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              gap: "var(--spacing-xs)",
             }}
+            title="Sign out of your account"
           >
+            <span>⏻</span>
             <span>Logout</span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Main Content */}
-      <div className="layout-container">
-        {/* Workspace Sidebar */}
-        <div
-          className={`sidebar-left glass-strong ${activeMobileTab !== 'workspaces' ? 'hide-on-mobile' : ''}`}
+      {/* Main 3-Pane Content */}
+      <main className="layout-container">
+        {/* Left Sidebar: Workspace Manager */}
+        <aside
+          className={`sidebar-left ${activeMobileTab !== "workspaces" ? "hide-on-mobile" : ""}`}
         >
           <WorkspaceManager
             workspaces={workspaces}
             active={activeWorkspace}
             onSelect={(ws) => {
               setActiveWorkspace(ws);
-              if (window.innerWidth <= 768) setActiveMobileTab('editor'); // auto switch back to editor on mobile
+              if (window.innerWidth <= 840) setActiveMobileTab("editor");
             }}
             onCreate={handleCreateWorkspace}
             onDelete={handleDeleteWorkspace}
             onRename={handleRenameWorkspace}
             onJoinRoom={handleJoinRoom}
           />
-        </div>
+        </aside>
 
-        {/* Code Editor */}
-        <div
-          className={`editor-area ${activeMobileTab !== 'editor' ? 'hide-on-mobile' : ''}`}
+        {/* Center: Monaco Code Editor */}
+        <section
+          className={`editor-area ${activeMobileTab !== "editor" ? "hide-on-mobile" : ""}`}
         >
-          <CodeEditor roomId={activeWorkspace?.roomId || "default-room"} />
-        </div>
+          <CodeEditor
+            roomId={activeWorkspace?.roomId || "default-room"}
+            workspaceName={activeWorkspace?.name || "Workspace"}
+          />
+        </section>
 
-        {/* Chat Sidebar */}
-        <div
-          className={`sidebar-right glass-strong ${activeMobileTab !== 'chat' ? 'hide-on-mobile' : ''}`}
+        {/* Right Sidebar: Real-Time Team Chat */}
+        <aside
+          className={`sidebar-right ${activeMobileTab !== "chat" ? "hide-on-mobile" : ""}`}
         >
-          <Chat roomId={activeWorkspace?.roomId || "default-room"} />
-        </div>
-      </div>
+          <Chat
+            roomId={activeWorkspace?.roomId || "default-room"}
+            workspaceName={activeWorkspace?.name || "Workspace"}
+          />
+        </aside>
+      </main>
 
-      {/* Mobile Navigation */}
-      <div className="mobile-nav">
+      {/* Bottom Mobile Tab Bar */}
+      <nav className="mobile-nav">
         <button
-          className={`mobile-nav-btn ${activeMobileTab === 'workspaces' ? 'active' : ''}`}
-          onClick={() => setActiveMobileTab('workspaces')}
+          className={`mobile-nav-btn ${activeMobileTab === "workspaces" ? "active" : ""}`}
+          onClick={() => setActiveMobileTab("workspaces")}
         >
-          <span style={{ fontSize: "1.2rem", fontWeight: 700 }}>[=]</span>
+          <span style={{ fontSize: "1.1rem" }}>📁</span>
           <span>Spaces</span>
         </button>
         <button
-          className={`mobile-nav-btn ${activeMobileTab === 'editor' ? 'active' : ''}`}
-          onClick={() => setActiveMobileTab('editor')}
+          className={`mobile-nav-btn ${activeMobileTab === "editor" ? "active" : ""}`}
+          onClick={() => setActiveMobileTab("editor")}
         >
-          <span style={{ fontSize: "1.2rem", fontWeight: 700 }}>[&lt;&gt;]</span>
-          <span>Code</span>
+          <span style={{ fontSize: "1.1rem" }}>⚡</span>
+          <span>Editor</span>
         </button>
         <button
-          className={`mobile-nav-btn ${activeMobileTab === 'chat' ? 'active' : ''}`}
-          onClick={() => setActiveMobileTab('chat')}
+          className={`mobile-nav-btn ${activeMobileTab === "chat" ? "active" : ""}`}
+          onClick={() => setActiveMobileTab("chat")}
         >
-          <span style={{ fontSize: "1.2rem", fontWeight: 700 }}>[&quot;&quot;]</span>
+          <span style={{ fontSize: "1.1rem" }}>💬</span>
           <span>Chat</span>
         </button>
-      </div>
+      </nav>
     </div>
   );
 }

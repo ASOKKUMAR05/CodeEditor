@@ -6,13 +6,13 @@ import { useAuth } from "../context/AuthContext";
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || "http://localhost:5000";
 const socket = io(BACKEND_URL, { transports: ["websocket"] });
 
-const CodeEditor = ({ roomId = "default-room" }) => {
+const CodeEditor = ({ roomId = "default-room", workspaceName = "Workspace" }) => {
   const [language, setLanguage] = useState("python");
   const [code, setCode] = useState("");
-  const [output, setOutput] = useState("Output will appear here...");
+  const [output, setOutput] = useState("Run your code to see output here...");
   const [loading, setLoading] = useState(false);
   const [users, setUsers] = useState([]);
-  const [joinError, setJoinError] = useState(null);
+  const [runStatus, setRunStatus] = useState("idle"); // 'idle' | 'running' | 'success' | 'error'
 
   const { user } = useAuth();
 
@@ -24,46 +24,58 @@ const CodeEditor = ({ roomId = "default-room" }) => {
   const cursorTimers = useRef({});
 
   const templates = {
-    python: `# Python code
-print("Hello, Python!")`,
+    python: `# Python 3
+def greet(name):
+    return f"Hello, {name}! Welcome to Code Studio."
 
-    javascript: `// JavaScript code
-console.log("Hello, JavaScript!");`,
+print(greet("Developer"))
+`,
 
-    java: `// Java code
+    javascript: `// JavaScript (Node.js)
+function solve() {
+    const message = "Hello from Collaborative IDE!";
+    console.log(message);
+}
+
+solve();
+`,
+
+    java: `// Java
 public class Main {
-  public static void main(String[] args) {
-    System.out.println("Hello, Java!");
-  }
-}`,
+    public static void main(String[] args) {
+        System.out.println("Hello, World from Java!");
+    }
+}
+`,
 
-    c: `// C code
+    c: `// C Language
 #include <stdio.h>
 
 int main() {
-  printf("Hello, C!\\n");
-  return 0;
-}`,
+    printf("Hello from C!\\n");
+    return 0;
+}
+`,
 
-    cpp: `// C++ code
+    cpp: `// C++ Language
 #include <iostream>
 using namespace std;
 
 int main() {
-  cout << "Hello, C++!" << endl;
-  return 0;
-}`,
+    cout << "Hello from C++!" << endl;
+    return 0;
+}
+`,
   };
 
-  const languageIcons = {
-    python: "",
-    javascript: "",
-    java: "",
-    c: "",
-    cpp: "",
+  const languageLabels = {
+    python: "🐍 Python 3.8",
+    javascript: "⚡ JavaScript",
+    java: "☕ Java",
+    c: "🔷 C (GCC)",
+    cpp: "🚀 C++ (GCC)",
   };
 
-  // Set username from authenticated user
   useEffect(() => {
     if (user?.name) {
       usernameRef.current = user.name;
@@ -71,19 +83,14 @@ int main() {
     }
   }, [user?.name]);
 
-  // Join room and setup socket listeners
   useEffect(() => {
     if (!user?.id || !user?.name) return;
 
-    // Emit join_user first to ensure socket.username is set on the server
-    // before join_room is processed
     socket.emit("join_user", user.name);
     socket.emit("join_room", roomId, user.id);
 
-    // Handle join errors
     socket.on("join_error", ({ error }) => {
       console.error("Join room error:", error);
-      setJoinError(error);
     });
 
     socket.on("code_sync", (updatedCode) => {
@@ -105,7 +112,6 @@ int main() {
     });
 
     socket.on("user_joined", ({ user: uname, color: joinColor }) => {
-      // Server doesn't always send color — fall back to existing or generate
       const color =
         joinColor ||
         decorationsRef.current[uname]?.color ||
@@ -127,12 +133,10 @@ int main() {
       delete decorationsRef.current[uname];
     });
 
-    // Cursor update — draw the collaborator's cursor in the editor
     socket.on("cursor_update", ({ user: uname, cursor }) => {
       if (!editorRef.current || !monacoRef.current) return;
       if (uname === usernameRef.current) return;
 
-      // Ensure CSS is injected for this user
       const color =
         decorationsRef.current[uname]?.color ||
         "#" + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, "0");
@@ -148,7 +152,6 @@ int main() {
       }, 30);
     });
 
-
     return () => {
       socket.off("code_sync");
       socket.off("cursor_update");
@@ -163,30 +166,25 @@ int main() {
     setCode(templates[language]);
   }, [language]);
 
-  // Sanitize username to be a valid CSS class name
   const sanitizeForClass = (name) =>
     name.replace(/[^a-zA-Z0-9_-]/g, "_");
 
-  // Inject CSS for each user's cursor + label
   const addCursorCSS = (username, color) => {
     const safeClass = sanitizeForClass(username);
     const styleId = `cursor-style-${safeClass}`;
-    // Remove old style if color changed
     const existing = document.getElementById(styleId);
     if (existing) existing.remove();
 
     const style = document.createElement("style");
     style.id = styleId;
-    // Use inline-block label that works inside Monaco's span DOM
     style.innerHTML = `
       .cursor-${safeClass} {
-        border-left: 3px solid ${color} !important;
+        border-left: 2px solid ${color} !important;
         margin-left: -1px;
       }
       .cursor-line-${safeClass} {
-        background: ${color}33 !important;
+        background: ${color}22 !important;
       }
-      /* Label rendered as inline badge BEFORE the cursor span */
       .label-${safeClass}::before {
         content: "${username.replace(/"/g, "'")}";
         display: inline-block;
@@ -206,7 +204,6 @@ int main() {
     document.head.appendChild(style);
   };
 
-  // Apply or update Monaco decoration for a remote collaborator
   const applyDecoration = (username, cursor) => {
     if (!editorRef.current || !monacoRef.current) return;
     const safeClass = sanitizeForClass(username);
@@ -217,21 +214,22 @@ int main() {
 
     const maxLines = model.getLineCount();
     const line = Math.max(1, Math.min(cursor.position.lineNumber, maxLines));
-    const column = Math.max(1, Math.min(
-      cursor.position.column,
-      model.getLineMaxColumn(line)
-    ));
+    const column = Math.max(
+      1,
+      Math.min(cursor.position.column, model.getLineMaxColumn(line))
+    );
 
-    const range = cursor.selection &&
+    const range =
+      cursor.selection &&
       (cursor.selection.startLineNumber !== cursor.selection.endLineNumber ||
-       cursor.selection.startColumn !== cursor.selection.endColumn)
-      ? new monaco.Range(
-          Math.max(1, Math.min(cursor.selection.startLineNumber, maxLines)),
-          Math.max(1, cursor.selection.startColumn),
-          Math.max(1, Math.min(cursor.selection.endLineNumber, maxLines)),
-          Math.max(1, cursor.selection.endColumn)
-        )
-      : new monaco.Range(line, column, line, column + 1);
+        cursor.selection.startColumn !== cursor.selection.endColumn)
+        ? new monaco.Range(
+            Math.max(1, Math.min(cursor.selection.startLineNumber, maxLines)),
+            Math.max(1, cursor.selection.startColumn),
+            Math.max(1, Math.min(cursor.selection.endLineNumber, maxLines)),
+            Math.max(1, cursor.selection.endColumn)
+          )
+        : new monaco.Range(line, column, line, column + 1);
 
     if (!decorationsRef.current[username]) {
       decorationsRef.current[username] = { ids: [] };
@@ -254,10 +252,13 @@ int main() {
     );
   };
 
-  
   const handleEditorMount = (editor, monaco) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
+
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+      runCode();
+    });
 
     editor.onDidChangeCursorPosition(() => {
       const position = editor.getPosition();
@@ -272,14 +273,13 @@ int main() {
 
   const handleCodeChange = (value) => {
     if (!isRemoteChange.current) {
-      setCode(value);
-      socket.emit("code_change", { roomId, code: value });
+      setCode(value || "");
+      socket.emit("code_change", { roomId, code: value || "" });
     } else {
       isRemoteChange.current = false;
     }
   };
 
-  // Judge0 CE language IDs
   const judge0LangIds = {
     python: 71,     // Python 3.8
     javascript: 63, // Node.js 12
@@ -288,15 +288,17 @@ int main() {
     cpp: 54,        // GCC 9.2 C++
   };
 
-  // Run code via our backend proxy (avoids CORS + API key issues)
   const runCode = async () => {
+    if (loading) return;
     setLoading(true);
-    setOutput("Running...");
+    setRunStatus("running");
+    setOutput("⏳ Compiling and executing program in sandbox...");
 
     const languageId = judge0LangIds[language];
     if (!languageId) {
-      setOutput(`Unsupported language: ${language}`);
+      setOutput(`⚠️ Unsupported language: ${language}`);
       setLoading(false);
+      setRunStatus("error");
       return;
     }
 
@@ -316,18 +318,20 @@ int main() {
 
       const result =
         data.stdout ||
-        (data.stderr ? `Runtime Error:\n${data.stderr}` : null) ||
-        (data.compile_output ? `Compile Error:\n${data.compile_output}` : null) ||
-        (data.status?.description ? `Status: ${data.status.description}` : null) ||
-        "No output";
+        (data.stderr ? `[Runtime Error]:\n${data.stderr}` : null) ||
+        (data.compile_output ? `[Compilation Error]:\n${data.compile_output}` : null) ||
+        (data.status?.description ? `[Status]: ${data.status.description}` : null) ||
+        "Program finished with no output.";
 
       setOutput(result);
+      setRunStatus(data.stderr || data.compile_output ? "error" : "success");
     } catch (err) {
       console.error(err);
-      setOutput(`Error running code: ${err.message}`);
+      setOutput(`[Execution Error]: ${err.message}`);
+      setRunStatus("error");
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   };
 
   return (
@@ -336,189 +340,159 @@ int main() {
         height: "100%",
         display: "flex",
         flexDirection: "column",
-        background: "var(--bg-primary)",
+        background: "var(--bg-base)",
+        overflow: "hidden",
       }}
     >
-      {/* Header */}
+      {/* Editor Top Control Bar with Generous Spacing */}
       <div
         style={{
-          padding: "var(--spacing-lg)",
-          borderBottom: "1px solid var(--border-primary)",
-          background: "var(--bg-secondary)",
+          padding: "0.85rem 1.5rem",
+          borderBottom: "1px solid var(--border-subtle)",
+          background: "var(--bg-primary)",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "1rem",
+          flexShrink: 0,
         }}
       >
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: "var(--spacing-md)",
-          }}
-        >
-          <div>
-            <h1
-              className="gradient-text"
-              style={{
-                fontSize: "1.5rem",
-                fontWeight: 700,
-                marginBottom: "4px",
-              }}
-            >
-              Code Editor
-            </h1>
-            <div
-              style={{
-                display: "flex",
-                gap: "var(--spacing-md)",
-                fontSize: "0.85rem",
-                color: "var(--text-muted)",
-              }}
-            >
-              <span>
-                Room: <strong style={{ color: "var(--accent-yellow)" }}>{roomId}</strong>
-              </span>
-              <span>•</span>
-              <span>
-                You: <strong style={{ color: "var(--accent-cyan)" }}>{usernameRef.current}</strong>
-              </span>
+        {/* Left: Language Selector & Live Collaborators */}
+        <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
+          <select
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            style={{
+              padding: "0.5rem 0.95rem",
+              background: "var(--bg-secondary)",
+              color: "var(--text-primary)",
+              border: "1px solid var(--border-primary)",
+              borderRadius: "var(--radius-md)",
+              fontSize: "0.875rem",
+              fontWeight: 600,
+              cursor: "pointer",
+              minWidth: "160px",
+            }}
+          >
+            {Object.keys(templates).map((lang) => (
+              <option key={lang} value={lang}>
+                {languageLabels[lang]}
+              </option>
+            ))}
+          </select>
+
+          {/* Collaborator Dots */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.5rem",
+              padding: "0.35rem 0.75rem",
+              background: "var(--bg-secondary)",
+              borderRadius: "var(--radius-full)",
+              border: "1px solid var(--border-subtle)",
+            }}
+          >
+            <span style={{ fontSize: "0.775rem", color: "var(--text-muted)", fontWeight: 500 }}>
+              Live:
+            </span>
+            <div style={{ display: "flex", gap: "0.35rem", alignItems: "center" }}>
+              {users.map((uname, i) => (
+                <span
+                  key={i}
+                  className="badge badge-cyan"
+                  style={{
+                    fontSize: "0.725rem",
+                    padding: "0.15rem 0.5rem",
+                  }}
+                  title={uname}
+                >
+                  ● {uname}
+                </span>
+              ))}
+              {users.length === 0 && (
+                <span style={{ fontSize: "0.75rem", color: "var(--text-dim)" }}>Just you</span>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Connected Users */}
-        <div
-          style={{
-            padding: "var(--spacing-sm) var(--spacing-md)",
-            background: "var(--bg-elevated)",
-            borderRadius: "var(--radius-md)",
-            border: "1px solid var(--border-primary)",
-            marginBottom: "var(--spacing-md)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--spacing-sm)" }}>
-            <span
+        {/* Right: Shortcut Hint & Run Code Button */}
+        <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
+          <span
+            style={{
+              fontSize: "0.775rem",
+              color: "var(--text-dim)",
+              display: "flex",
+              alignItems: "center",
+              gap: "0.3rem",
+            }}
+          >
+            <kbd
               style={{
-                fontSize: "0.85rem",
-                fontWeight: 600,
+                background: "var(--bg-elevated)",
+                padding: "0.2rem 0.45rem",
+                borderRadius: "4px",
+                border: "1px solid var(--border-subtle)",
+                fontSize: "0.725rem",
                 color: "var(--text-secondary)",
               }}
             >
-              👥 Connected:
-            </span>
-            {users.length > 0 ? (
-              <div style={{ display: "flex", gap: "var(--spacing-xs)", flexWrap: "wrap" }}>
-                {users.map((user, i) => (
-                  <span
-                    key={i}
-                    style={{
-                      background: "var(--gradient-accent)",
-                      color: "white",
-                      padding: "4px 10px",
-                      borderRadius: "var(--radius-sm)",
-                      fontSize: "0.8rem",
-                      fontWeight: 500,
-                      boxShadow: "var(--shadow-sm)",
-                    }}
-                  >
-                    {user}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                No other users
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Toolbar */}
-        <div
-          style={{
-            display: "flex",
-            gap: "var(--spacing-md)",
-            alignItems: "center",
-          }}
-        >
-          <div style={{ position: "relative", flex: 1, maxWidth: "200px" }}>
-            <select
-              value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-              style={{
-                width: "100%",
-                padding: "var(--spacing-sm) var(--spacing-md)",
-                background: "var(--bg-elevated)",
-                color: "var(--text-primary)",
-                border: "1px solid var(--border-primary)",
-                borderRadius: "var(--radius-md)",
-                fontSize: "0.9rem",
-                fontWeight: 500,
-                cursor: "pointer",
-              }}
-            >
-              {Object.keys(templates).map((lang) => (
-                <option key={lang} value={lang}>
-                  {languageIcons[lang]} {lang.toUpperCase()}
-                </option>
-              ))}
-            </select>
-          </div>
+              Ctrl + Enter
+            </kbd>
+            to run
+          </span>
 
           <button
             onClick={runCode}
             disabled={loading}
             style={{
               background: loading ? "var(--bg-elevated)" : "var(--gradient-primary)",
-              color: "white",
-              padding: "var(--spacing-sm) var(--spacing-lg)",
+              color: "#ffffff",
+              padding: "0.55rem 1.35rem",
               borderRadius: "var(--radius-md)",
-              fontWeight: 600,
-              fontSize: "0.95rem",
-              display: "flex",
-              alignItems: "center",
-              gap: "var(--spacing-sm)",
-              boxShadow: loading ? "none" : "var(--shadow-md)",
-              minWidth: "120px",
-              justifyContent: "center",
+              fontSize: "0.9rem",
+              fontWeight: 700,
+              boxShadow: loading ? "none" : "0 4px 14px rgba(99, 102, 241, 0.35)",
+              minWidth: "135px",
             }}
             className={loading ? "" : "hover-lift"}
           >
             {loading ? (
               <>
-                <div className="spinner"></div>
-                Running...
+                <div className="spinner" />
+                <span>Running...</span>
               </>
             ) : (
               <>
-                ▶️ Run Code
+                <span>▶</span>
+                <span>Run Code</span>
               </>
             )}
           </button>
         </div>
       </div>
 
-      {/* Editor */}
+      {/* Monaco Code Editor Canvas (Spacious full area) */}
       <div
         style={{
           flex: 1,
-          border: "1px solid var(--border-primary)",
-          margin: "var(--spacing-lg)",
-          marginTop: 0,
-          borderRadius: "var(--radius-lg)",
+          position: "relative",
+          minHeight: "220px",
           overflow: "hidden",
-          boxShadow: "var(--shadow-lg)",
         }}
       >
         <Editor
           height="100%"
-          language={language}
+          language={language === "c" || language === "cpp" ? "cpp" : language}
           theme="vs-dark"
           value={code}
           onMount={handleEditorMount}
           onChange={handleCodeChange}
           options={{
-            fontSize: 15,
-            fontFamily: "'Fira Code', 'Consolas', 'Monaco', monospace",
+            fontSize: 14.5,
+            fontFamily: "'JetBrains Mono', 'Fira Code', 'Consolas', monospace",
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
             padding: { top: 16, bottom: 16 },
@@ -528,52 +502,111 @@ int main() {
             cursorSmoothCaretAnimation: "on",
             smoothScrolling: true,
             fontLigatures: true,
+            automaticLayout: true,
+            tabSize: 4,
+            bracketPairColorization: { enabled: true },
           }}
         />
       </div>
 
-      {/* Output */}
+      {/* Output / Console Panel */}
       <div
         style={{
-          margin: "0 var(--spacing-lg) var(--spacing-lg)",
-          background: "var(--bg-secondary)",
-          border: "1px solid var(--border-primary)",
-          borderRadius: "var(--radius-lg)",
-          overflow: "hidden",
-          boxShadow: "var(--shadow-md)",
+          height: "175px",
+          minHeight: "130px",
+          maxHeight: "280px",
+          borderTop: "1px solid var(--border-primary)",
+          background: "var(--bg-primary)",
+          display: "flex",
+          flexDirection: "column",
+          flexShrink: 0,
         }}
       >
+        {/* Output Header */}
         <div
           style={{
-            padding: "var(--spacing-sm) var(--spacing-md)",
-            background: "var(--bg-tertiary)",
-            borderBottom: "1px solid var(--border-primary)",
-            fontWeight: 600,
-            fontSize: "0.85rem",
-            color: "var(--text-secondary)",
+            padding: "0.45rem 1.25rem",
+            background: "var(--bg-secondary)",
+            borderBottom: "1px solid var(--border-subtle)",
             display: "flex",
+            justifyContent: "space-between",
             alignItems: "center",
-            gap: "var(--spacing-sm)",
           }}
         >
-          <span>📟</span>
-          <span>OUTPUT</span>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+            <span style={{ fontSize: "0.825rem", fontWeight: 700, color: "var(--text-secondary)", letterSpacing: "0.05em" }}>
+              OUTPUT CONSOLE
+            </span>
+            {runStatus === "running" && (
+              <span className="badge badge-amber" style={{ fontSize: "0.675rem", padding: "0.1rem 0.45rem" }}>
+                Running...
+              </span>
+            )}
+            {runStatus === "success" && (
+              <span className="badge badge-emerald" style={{ fontSize: "0.675rem", padding: "0.1rem 0.45rem" }}>
+                ✓ Success
+              </span>
+            )}
+            {runStatus === "error" && (
+              <span className="badge badge-amber" style={{ fontSize: "0.675rem", padding: "0.1rem 0.45rem", color: "#fb7185" }}>
+                ⚠️ Error
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: "flex", gap: "0.4rem" }}>
+            <button
+              onClick={() => {
+                navigator.clipboard.writeText(output);
+              }}
+              style={{
+                padding: "0.25rem 0.55rem",
+                background: "transparent",
+                color: "var(--text-dim)",
+                fontSize: "0.775rem",
+                borderRadius: "var(--radius-xs)",
+              }}
+              title="Copy output to clipboard"
+            >
+              Copy
+            </button>
+            <button
+              onClick={() => {
+                setOutput("Console cleared.");
+                setRunStatus("idle");
+              }}
+              style={{
+                padding: "0.25rem 0.55rem",
+                background: "transparent",
+                color: "var(--text-dim)",
+                fontSize: "0.775rem",
+                borderRadius: "var(--radius-xs)",
+              }}
+              title="Clear console output"
+            >
+              Clear
+            </button>
+          </div>
         </div>
-        <div
+
+        {/* Output Content */}
+        <pre
           className="code-font"
           style={{
-            padding: "var(--spacing-md)",
-            color: "var(--text-primary)",
-            minHeight: "120px",
-            maxHeight: "200px",
+            flex: 1,
+            padding: "0.85rem 1.25rem",
+            color: runStatus === "error" ? "#fb7185" : "var(--text-primary)",
+            background: "var(--bg-base)",
             overflowY: "auto",
             whiteSpace: "pre-wrap",
-            fontSize: "0.9rem",
-            lineHeight: 1.6,
+            wordBreak: "break-all",
+            fontSize: "0.875rem",
+            lineHeight: 1.55,
+            margin: 0,
           }}
         >
           {output}
-        </div>
+        </pre>
       </div>
     </div>
   );
