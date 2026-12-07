@@ -55,7 +55,7 @@ export const AuthProvider = ({ children }) => {
     };
 
     const login = async (email, password) => {
-        console.log("🔵 Starting login for:", email);
+        console.log(" Starting login for:", email);
 
         try {
             const response = await fetch(`${BACKEND_URL}/api/auth/login`, {
@@ -64,30 +64,30 @@ export const AuthProvider = ({ children }) => {
                 body: JSON.stringify({ email, password }),
             });
 
-            console.log("🔵 Login response status:", response.status);
+            console.log(" Login response status:", response.status);
 
             const data = await response.json();
-            console.log("🔵 Login response data:", data);
+            console.log(" Login response data:", data);
 
             if (!response.ok) {
-                console.error("❌ Login failed:", data.error);
+                console.error(" Login failed:", data.error);
                 throw new Error(data.error || "Login failed");
             }
 
-            console.log("✅ Login successful! Setting token and user...");
+            console.log(" Login successful! Setting token and user...");
             localStorage.setItem("token", data.token);
             setToken(data.token);
             setUser(data.user);
-            console.log("✅ User authenticated:", data.user);
+            console.log(" User authenticated:", data.user);
             return data;
         } catch (error) {
-            console.error("❌ Login error:", error);
+            console.error(" Login error:", error);
             throw error;
         }
     };
 
     const register = async (name, email, password) => {
-        console.log("🔵 Starting registration for:", email);
+        console.log(" Starting registration for:", email);
 
         try {
             const response = await fetch(`${BACKEND_URL}/api/auth/register`, {
@@ -96,24 +96,24 @@ export const AuthProvider = ({ children }) => {
                 body: JSON.stringify({ name, email, password }),
             });
 
-            console.log("🔵 Registration response status:", response.status);
+            console.log(" Registration response status:", response.status);
 
             const data = await response.json();
-            console.log("🔵 Registration response data:", data);
+            console.log(" Registration response data:", data);
 
             if (!response.ok) {
-                console.error("❌ Registration failed:", data.error);
+                console.error(" Registration failed:", data.error);
                 throw new Error(data.error || "Registration failed");
             }
 
-            console.log("✅ Registration successful! Setting token and user...");
+            console.log(" Registration successful! Setting token and user...");
             localStorage.setItem("token", data.token);
             setToken(data.token);
             setUser(data.user);
-            console.log("✅ User authenticated:", data.user);
+            console.log(" User authenticated:", data.user);
             return data;
         } catch (error) {
-            console.error("❌ Registration error:", error);
+            console.error(" Registration error:", error);
             throw error;
         }
     };

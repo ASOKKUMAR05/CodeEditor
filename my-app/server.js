@@ -6,6 +6,23 @@ import mongoose from "mongoose";
 import dotenv from "dotenv";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import { randomUUID } from "crypto";
+
+import {
+  connectRedis,
+  addRoomUser,
+  removeRoomUser,
+  getCachedRoomCode,
+  setCachedRoomCode,
+  deleteCachedRoomCode,
+  closeRedis
+} from "./config/redis.js";
+
+import {
+  connectRabbitMQ,
+  publishVersionSnapshot,
+  closeRabbitMQ
+} from "./config/rabbitmq.js";
 
 dotenv.config();
 
@@ -32,10 +49,7 @@ const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-in-producti
 
 const mongoURI = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/worktech";
 
-mongoose
-  .connect(mongoURI)
-  .then(() => console.log(" Connected to MongoDB"))
-  .catch((err) => console.error(" MongoDB connection error:", err));
+// MongoDB is connected in startServer() after configuration is loaded.
 
 
 
@@ -97,24 +111,20 @@ const io = new Server(server, {
   },
 });
 
-const rooms = {}; // { roomId: code }
-const roomsUsers = {}; // { roomId: { username: { color } } }
-
 const getRandomColor = () =>
   "#" + Math.floor(Math.random() * 16777215).toString(16);
 
 io.on("connection", (socket) => {
-  console.log("✅ User connected:", socket.id);
+  console.log(" User connected:", socket.id);
 
   socket.on("join_user", (username) => {
     socket.username = username || `User-${socket.id.slice(0, 4)}`;
     console.log(` ${socket.username} joined`);
   });
 
-  // Join workspace room
+  // Join workspace room. Redis stores presence and cached code.
   socket.on("join_room", async (roomId, userId) => {
     try {
-      // Verify workspace exists and user is a member
       const workspace = await Workspace.findOne({ roomId });
 
       if (!workspace) {
@@ -122,45 +132,67 @@ io.on("connection", (socket) => {
         return;
       }
 
-      // Check if user is a member (handle both string and ObjectId)
       const isMember = workspace.members.some(
-        (memberId) => memberId.toString() === userId || memberId.toString() === userId?.toString()
+        (memberId) => memberId.toString() === userId?.toString()
       );
 
       if (!isMember) {
-        socket.emit("join_error", { error: "Access denied. You are not a member of this room." });
+        socket.emit("join_error", {
+          error: "Access denied. You are not a member of this room."
+        });
         return;
       }
 
-      // User is authorized, proceed with join
+      // Leave a previously joined room before switching rooms.
+      if (socket.roomId && socket.userId) {
+        const previousRoom = socket.roomId;
+        const previousUserId = socket.userId;
+        await socket.leave(previousRoom);
+        const previousPresence = await removeRoomUser({
+          roomId: previousRoom,
+          userId: previousUserId,
+          socketId: socket.id
+        });
+        if (previousPresence.removed) {
+          io.to(previousRoom).emit("user_left", {
+            user: previousPresence.username || socket.username
+          });
+        }
+      }
+
       socket.join(roomId);
       socket.roomId = roomId;
+      socket.userId = userId.toString();
 
-      if (!roomsUsers[roomId]) roomsUsers[roomId] = {};
+      const username = socket.username || `User-${socket.id.slice(0, 4)}`;
+      socket.username = username;
+      const color = getRandomColor();
 
-      if (!roomsUsers[roomId][socket.username]) {
-        roomsUsers[roomId][socket.username] = { color: getRandomColor() };
+      const users = await addRoomUser({
+        roomId,
+        userId: socket.userId,
+        username,
+        color,
+        socketId: socket.id
+      });
+
+      socket.emit("users_in_room", users);
+      socket.to(roomId).emit("user_joined", { user: username, color });
+
+      // Redis is the cache; MongoDB remains the permanent source of truth.
+      let code = await getCachedRoomCode(roomId);
+      if (code === null) {
+        let existing = await Code.findOne({ roomId });
+        if (!existing) existing = await Code.create({ roomId, code: "" });
+        code = existing.code;
+        await setCachedRoomCode(roomId, code);
       }
 
-      socket.emit("users_in_room", roomsUsers[roomId]);
-      socket.to(roomId).emit("user_joined", { user: socket.username, color: roomsUsers[roomId][socket.username].color });
+      socket.emit("code_sync", code);
 
-      // Load existing code
-      let existing = await Code.findOne({ roomId });
-      if (existing) {
-        rooms[roomId] = existing.code;
-      } else {
-        existing = await Code.create({ roomId, code: "" });
-        rooms[roomId] = "";
-      }
-
-      socket.emit("code_sync", rooms[roomId]);
-
-      // Send chat history
       const messages = await Chat.find({ roomId })
         .sort({ timestamp: 1 })
         .limit(100);
-
       socket.emit("chat_history", messages);
     } catch (error) {
       console.error("Error joining room:", error);
@@ -170,46 +202,105 @@ io.on("connection", (socket) => {
 
   // --- Chat ---
   socket.on("send_message", async ({ roomId, text }) => {
-    const message = {
-      roomId,
-      user: socket.username || "Anonymous",
-      text,
-      timestamp: new Date(),
-    };
+    try {
+      if (!socket.roomId || socket.roomId !== roomId) return;
+      if (typeof text !== "string" || !text.trim()) return;
 
-    await Chat.create(message);
+      const message = {
+        roomId,
+        user: socket.username || "Anonymous",
+        text: text.trim(),
+        timestamp: new Date()
+      };
 
-    io.to(roomId).emit("receive_message", message);
+      await Chat.create(message);
+      io.to(roomId).emit("receive_message", message);
+    } catch (error) {
+      console.error("Chat message error:", error);
+      socket.emit("message_error", { error: "Could not send message" });
+    }
   });
 
   // --- Collaborative Code ---
   socket.on("code_change", async ({ roomId, code }) => {
-    rooms[roomId] = code;
+    try {
+      if (!socket.roomId || socket.roomId !== roomId) return;
+      if (typeof code !== "string") return;
 
-    await Code.findOneAndUpdate(
-      { roomId },
-      { code, updatedAt: new Date() },
-      { upsert: true }
-    );
+      // Persist to MongoDB first, then update Redis cache.
+      await Code.findOneAndUpdate(
+        { roomId },
+        { code, updatedAt: new Date() },
+        { upsert: true, new: true }
+      );
+      await setCachedRoomCode(roomId, code);
 
-    socket.to(roomId).emit("code_sync", code);
+      socket.to(roomId).emit("code_sync", code);
+      socket.emit("code_saved");
+    } catch (error) {
+      console.error("Code change error:", error);
+      socket.emit("save_error", { error: "Could not save code" });
+    }
+  });
+
+  // Save a durable version snapshot asynchronously through RabbitMQ.
+  socket.on("save_version", async ({ roomId }, ack) => {
+    try {
+      if (!socket.roomId || socket.roomId !== roomId || !socket.userId) {
+        if (typeof ack === "function") ack({ success: false, error: "Not in this room" });
+        return;
+      }
+
+      const savedCode = await Code.findOne({ roomId }).lean();
+      if (!savedCode) {
+        if (typeof ack === "function") ack({ success: false, error: "No saved code found" });
+        return;
+      }
+
+      const snapshot = {
+        jobId: randomUUID(),
+        roomId,
+        code: savedCode.code,
+        userId: socket.userId,
+        createdAt: new Date().toISOString()
+      };
+
+      await publishVersionSnapshot(snapshot);
+      if (typeof ack === "function") ack({ success: true, jobId: snapshot.jobId });
+    } catch (error) {
+      console.error("Version publish error:", error);
+      if (typeof ack === "function") ack({ success: false, error: "Could not queue version snapshot" });
+      else socket.emit("version_error", { error: "Could not queue version snapshot" });
+    }
   });
 
   socket.on("cursor_change", ({ roomId, cursor }) => {
+    if (!socket.roomId || socket.roomId !== roomId) return;
     socket.to(roomId).emit("cursor_update", {
       user: socket.username,
-      cursor,
+      cursor
     });
   });
 
-  socket.on("disconnect", () => {
+  socket.on("disconnect", async () => {
     console.log(` User disconnected: ${socket.username || socket.id}`);
 
-    for (const roomId in roomsUsers) {
-      if (roomsUsers[roomId][socket.username]) {
-        delete roomsUsers[roomId][socket.username];
-        socket.to(roomId).emit("user_left", { user: socket.username });
+    if (!socket.roomId || !socket.userId) return;
+
+    try {
+      const result = await removeRoomUser({
+        roomId: socket.roomId,
+        userId: socket.userId,
+        socketId: socket.id
+      });
+
+      if (result.removed) {
+        io.to(socket.roomId).emit("user_left", {
+          user: result.username || socket.username
+        });
       }
+    } catch (error) {
+      console.error("Presence cleanup error:", error);
     }
   });
 });
@@ -547,6 +638,7 @@ app.delete("/api/workspaces/:id", authMiddleware, async (req, res) => {
       // Also delete associated code and chat
       await Code.deleteMany({ roomId: workspace.roomId });
       await Chat.deleteMany({ roomId: workspace.roomId });
+      await deleteCachedRoomCode(workspace.roomId);
 
       return res.json({
         success: true,
@@ -597,6 +689,39 @@ app.put("/api/workspaces/:id", async (req, res) => {
 
 const PORT = process.env.PORT || 5000;
 
-server.listen(PORT, () =>
-  console.log(` Server running at http://localhost:${PORT}`)
-);
+async function startServer() {
+  try {
+    await mongoose.connect(mongoURI);
+    console.log("Connected to MongoDB");
+
+    await connectRedis(io);
+    await connectRabbitMQ();
+
+    server.listen(PORT, () => {
+      console.log(`Server running at http://localhost:${PORT}`);
+    });
+  } catch (error) {
+    console.error("Backend startup failed:", error);
+    process.exit(1);
+  }
+}
+
+async function shutdown(signal) {
+  console.log(`${signal} received. Shutting down...`);
+  server.close(async () => {
+    try {
+      await closeRabbitMQ();
+      await closeRedis();
+      await mongoose.disconnect();
+      process.exit(0);
+    } catch (error) {
+      console.error("Shutdown error:", error);
+      process.exit(1);
+    }
+  });
+}
+
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+
+startServer();
