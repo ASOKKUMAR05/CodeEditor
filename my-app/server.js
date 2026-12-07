@@ -243,7 +243,7 @@ io.on("connection", (socket) => {
     }
   });
 
-  // Save a durable version snapshot asynchronously through RabbitMQ.
+  // Save a durable version snapshot asynchronously through    RabbitMQ.
   socket.on("save_version", async ({ roomId }, ack) => {
     try {
       if (!socket.roomId || socket.roomId !== roomId || !socket.userId) {
